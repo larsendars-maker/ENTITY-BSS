@@ -1,9 +1,9 @@
 --[[
-    ENTITY BSS v0.3.2 LOW SPEC
+    ENTITY BSS v0.3.4 ATLAS LAYOUT • LOW SPEC
     Standalone client-side helper for Bee Swarm Simulator.
 
     Implemented in this build:
-      * Adaptive GUI with Smart / Farm / Quests / Events / Toys / Planters / Status tabs
+      * Atlas-style GUI with sidebar / Home / Farming / Combat / Quests / Planters / Toys / RBC / Webhook / Stats / Config / Debug
       * Walking field patrol with field-size-aware route density and token prioritisation
       * Quest UI reader for supported field-pollen objectives and guarded NPC alert interaction
       * Meteor Shower announcement/world-marker monitor (marker paths are client-build dependent)
@@ -41,6 +41,14 @@ local LocalPlayer = Players.LocalPlayer
 local State = {
     alive = true,
     farmEnabled = false,
+    autoFarmRunning = false,
+    goalSelection = {
+        autoConvert = false,
+        quests = false,
+        events = false,
+        planters = false,
+        toys = {},
+    },
     toysEnabled = {},
     plantersEnabled = false,
     moving = false,
@@ -139,7 +147,20 @@ local function notify(text)
         State.statusPageLabel.Text = "Current status: " .. State.status .. "\nTask: " .. tostring(State.currentTask)
     end
     if State.statusDot then
-        State.statusDot.BackgroundColor3 = (State.farmEnabled or State.plantersEnabled) and Color3.fromRGB(72, 179, 132) or Color3.fromRGB(244, 185, 66)
+        State.statusDot.BackgroundColor3 = State.autoFarmRunning and Color3.fromRGB(72, 179, 132) or Color3.fromRGB(244, 185, 66)
+    end
+    if State.headerStatusLabel then
+        State.headerStatusLabel.Text = State.autoFarmRunning and "ACTIVE" or "READY"
+        State.headerStatusLabel.TextColor3 = State.autoFarmRunning and Color3.fromRGB(72, 179, 132) or Color3.fromRGB(151, 166, 188)
+    end
+    if State.masterStatusLabel then
+        State.masterStatusLabel.Text = State.autoFarmRunning and "RUNNING" or "STOPPED"
+        State.masterStatusLabel.TextColor3 = State.autoFarmRunning and Color3.fromRGB(72, 179, 132) or Color3.fromRGB(151, 166, 188)
+    end
+    if State.masterButton then
+        State.masterButton.Text = State.autoFarmRunning and "AUTO FARM IS RUNNING" or "START AUTO FARM"
+        State.masterButton.BackgroundColor3 = State.autoFarmRunning and Color3.fromRGB(55, 145, 112) or Color3.fromRGB(244, 185, 66)
+        State.masterButton.TextColor3 = State.autoFarmRunning and Color3.fromRGB(245, 248, 252) or Color3.fromRGB(20, 27, 38)
     end
     if State.statusLabel then
         State.statusLabel.TextColor3 = (State.farmEnabled or State.plantersEnabled) and Color3.fromRGB(72, 179, 132) or Color3.fromRGB(151, 166, 188)
@@ -439,6 +460,9 @@ local function setField(name)
     end
     if State.fieldInfoLabel then
         State.fieldInfoLabel.Text = "Selected field: " .. tostring(name or "not found")
+    end
+    if State.homeSessionLabel then
+        State.homeSessionLabel.Text = "Selected field: " .. tostring(name or "not found") .. "\nCurrent task: " .. tostring(State.currentTask)
     end
     notify("Selected field: " .. tostring(name or "none"))
 end
@@ -1472,20 +1496,29 @@ local gui = create("ScreenGui", {
 }, getGuiParent())
 State.ui = gui
 
+local VIEWPORT = Vector2.new(1280, 720)
+pcall(function()
+    if Workspace.CurrentCamera then VIEWPORT = Workspace.CurrentCamera.ViewportSize end
+end)
+local WINDOW_WIDTH = math.floor(math.clamp(VIEWPORT.X - 48, 760, 1040))
+local WINDOW_HEIGHT = math.floor(math.clamp(VIEWPORT.Y - 48, 540, 740))
 local main = create("Frame", {
     Name = "Main",
-    Size = UDim2.fromOffset(760, 520),
-    Position = UDim2.new(0.5, -380, 0.5, -260),
+    Size = UDim2.fromOffset(WINDOW_WIDTH, WINDOW_HEIGHT),
+    Position = UDim2.new(0.5, -WINDOW_WIDTH / 2, 0.5, -WINDOW_HEIGHT / 2),
     BackgroundColor3 = THEME.background,
     BorderSizePixel = 0,
     ClipsDescendants = true,
 }, gui)
-round(main, 15)
-stroke(main, THEME.stroke, 0.12, 1.2)
+local uiScale = create("UIScale", {Scale = 1}, main)
+local scaleFactor = math.min((VIEWPORT.X - 24) / WINDOW_WIDTH, (VIEWPORT.Y - 24) / WINDOW_HEIGHT, 1)
+uiScale.Scale = math.clamp(scaleFactor, 0.72, 1)
+round(main, 16)
+stroke(main, THEME.stroke, 0.08, 1.3)
 
 local top = create("Frame", {
     Name = "TopBar",
-    Size = UDim2.new(1, 0, 0, 62),
+    Size = UDim2.new(1, 0, 0, 68),
     BackgroundColor3 = THEME.panel,
     BorderSizePixel = 0,
 }, main)
@@ -1498,20 +1531,20 @@ create("Frame", {
 }, top)
 
 local logo = create("Frame", {
-    Size = UDim2.fromOffset(38, 38),
-    Position = UDim2.fromOffset(16, 12),
+    Size = UDim2.fromOffset(42, 42),
+    Position = UDim2.fromOffset(18, 12),
     BackgroundColor3 = THEME.accent,
     BorderSizePixel = 0,
 }, top)
 round(logo, 11)
 makeLabel(logo, "E", UDim2.fromScale(1, 1), UDim2.fromOffset(0, -1), THEME.background, 23, Enum.Font.GothamBlack).TextXAlignment = Enum.TextXAlignment.Center
 
-makeLabel(top, "ENTITY BSS", UDim2.new(0, 230, 0, 25), UDim2.fromOffset(64, 10), THEME.text, 18, Enum.Font.GothamBold)
-makeLabel(top, "ADAPTIVE BEE AUTOMATION  •  v0.3.2", UDim2.new(0, 290, 0, 17), UDim2.fromOffset(65, 34), THEME.muted, 9, Enum.Font.GothamMedium)
+makeLabel(top, "ENTITY BSS", UDim2.new(0, 250, 0, 27), UDim2.fromOffset(70, 9), THEME.text, 20, Enum.Font.GothamBold)
+makeLabel(top, "ADAPTIVE BEE AUTOMATION  •  v0.3.4 ATLAS LAYOUT", UDim2.new(0, 360, 0, 18), UDim2.fromOffset(71, 37), THEME.muted, 10, Enum.Font.GothamMedium)
 
 local headerStatus = create("Frame", {
-    Size = UDim2.fromOffset(104, 26),
-    Position = UDim2.new(1, -188, 0, 18),
+    Size = UDim2.fromOffset(96, 28),
+    Position = UDim2.new(1, -180, 0, 19),
     BackgroundColor3 = THEME.panel2,
     BorderSizePixel = 0,
 }, top)
@@ -1524,11 +1557,11 @@ local statusDot = create("Frame", {
 }, headerStatus)
 round(statusDot, 4)
 State.statusDot = statusDot
-makeLabel(headerStatus, "READY", UDim2.new(1, -29, 1, 0), UDim2.fromOffset(24, 0), THEME.muted, 9, Enum.Font.GothamBold)
+State.headerStatusLabel = makeLabel(headerStatus, "READY", UDim2.new(1, -29, 1, 0), UDim2.fromOffset(24, 0), THEME.muted, 9, Enum.Font.GothamBold)
 
 local closeButton = create("TextButton", {
-    Size = UDim2.fromOffset(32, 30),
-    Position = UDim2.new(1, -43, 0, 16),
+    Size = UDim2.fromOffset(32, 32),
+    Position = UDim2.new(1, -44, 0, 17),
     BackgroundColor3 = Color3.fromRGB(111, 47, 57),
     Text = "×",
     TextColor3 = THEME.text,
@@ -1540,8 +1573,8 @@ local closeButton = create("TextButton", {
 round(closeButton, 8)
 
 local hideButton = create("TextButton", {
-    Size = UDim2.fromOffset(32, 30),
-    Position = UDim2.new(1, -81, 0, 16),
+    Size = UDim2.fromOffset(32, 32),
+    Position = UDim2.new(1, -82, 0, 17),
     BackgroundColor3 = THEME.panel3,
     Text = "—",
     TextColor3 = THEME.text,
@@ -1552,20 +1585,37 @@ local hideButton = create("TextButton", {
 }, top)
 round(hideButton, 8)
 
--- Natro-inspired horizontal tab navigation, with a custom ENTITY visual theme.
-local nav = create("Frame", {
+-- Atlas-style vertical sidebar with a separate content workspace.
+local SIDEBAR_WIDTH = WINDOW_WIDTH < 850 and 148 or 166
+local nav = create("ScrollingFrame", {
     Name = "Navigation",
-    Position = UDim2.fromOffset(14, 72),
-    Size = UDim2.new(1, -28, 0, 42),
+    Position = UDim2.fromOffset(14, 78),
+    Size = UDim2.new(0, SIDEBAR_WIDTH, 1, -132),
     BackgroundColor3 = THEME.panel,
     BorderSizePixel = 0,
+    ScrollBarThickness = 3,
+    ScrollBarImageColor3 = THEME.accent,
+    CanvasSize = UDim2.new(0, 0, 0, 0),
+    AutomaticCanvasSize = Enum.AutomaticSize.Y,
 }, main)
 round(nav, 10)
+create("UIPadding", {
+    PaddingTop = UDim.new(0, 10),
+    PaddingBottom = UDim.new(0, 10),
+    PaddingLeft = UDim.new(0, 8),
+    PaddingRight = UDim.new(0, 8),
+}, nav)
+create("UIListLayout", {
+    Padding = UDim.new(0, 6),
+    SortOrder = Enum.SortOrder.LayoutOrder,
+}, nav)
+local navHeading = makeLabel(nav, "NAVIGATION", UDim2.new(1, -4, 0, 22), UDim2.fromOffset(3, 0), THEME.muted, 9, Enum.Font.GothamBold)
+navHeading.LayoutOrder = 0
 
 local content = create("Frame", {
     Name = "Content",
-    Position = UDim2.fromOffset(14, 122),
-    Size = UDim2.new(1, -28, 0, 338),
+    Position = UDim2.fromOffset(14 + SIDEBAR_WIDTH + 10, 78),
+    Size = UDim2.new(1, -(SIDEBAR_WIDTH + 38), 1, -132),
     BackgroundColor3 = THEME.panel,
     BorderSizePixel = 0,
     ClipsDescendants = true,
@@ -1574,8 +1624,8 @@ round(content, 10)
 
 local footer = create("Frame", {
     Name = "Footer",
-    Position = UDim2.new(0, 14, 1, -46),
-    Size = UDim2.new(1, -28, 0, 32),
+    Position = UDim2.new(0, 14, 1, -44),
+    Size = UDim2.new(1, -28, 0, 30),
     BackgroundColor3 = THEME.panel,
     BorderSizePixel = 0,
 }, main)
@@ -1603,7 +1653,7 @@ local function createTab(name)
         Visible = false,
     }, content)
     create("UIListLayout", {
-        Padding = UDim.new(0, 8),
+        Padding = UDim.new(0, 10),
         SortOrder = Enum.SortOrder.LayoutOrder,
     }, frame)
     tabs[name] = frame
@@ -1622,21 +1672,22 @@ local function showTab(name)
     end
 end
 
-local TAB_NAMES = {"SMART", "FARM", "QUESTS", "EVENTS", "TOYS", "PLANTERS", "STATUS", "INFO"}
-local TAB_WIDTH = 78
+local TAB_NAMES = {"HOME", "FARMING", "COMBAT", "QUESTS", "EVENTS", "PLANTERS", "TOYS", "RBC", "WEBHOOK", "STATS", "CONFIG", "DEBUG", "INFO"}
 for index, name in ipairs(TAB_NAMES) do
     local button = create("TextButton", {
         Name = name .. "Button",
-        Size = UDim2.fromOffset(TAB_WIDTH, 30),
-        Position = UDim2.fromOffset(7 + (index - 1) * 89, 6),
+        Size = UDim2.new(1, -4, 0, 34),
         BackgroundColor3 = THEME.panel2,
-        Text = name,
+        Text = "   " .. name,
         TextColor3 = THEME.muted,
+        TextXAlignment = Enum.TextXAlignment.Left,
         Font = Enum.Font.GothamBold,
-        TextSize = 9,
+        TextSize = WINDOW_WIDTH < 850 and 10 or 11,
         BorderSizePixel = 0,
         AutoButtonColor = true,
+        LayoutOrder = index,
     }, nav)
+    create("UIPadding", {PaddingLeft = UDim.new(0, 5)}, button)
     round(button, 8)
     tabButtons[name] = button
     safeConnect(button.MouseButton1Click, function() showTab(name) end)
@@ -1644,12 +1695,12 @@ end
 
 local function addSection(parent, text, hint)
     local frame = create("Frame", {
-        Size = UDim2.new(1, -4, 0, hint and 42 or 28),
+        Size = UDim2.new(1, -4, 0, hint and 48 or 30),
         BackgroundTransparency = 1,
     }, parent)
-    makeLabel(frame, string.upper(text), UDim2.new(1, 0, 0, 18), UDim2.fromOffset(2, 0), THEME.accent, 11, Enum.Font.GothamBold)
+    makeLabel(frame, string.upper(text), UDim2.new(1, 0, 0, 20), UDim2.fromOffset(2, 0), THEME.accent, 12, Enum.Font.GothamBold)
     if hint then
-        makeLabel(frame, hint, UDim2.new(1, -4, 0, 17), UDim2.fromOffset(2, 21), THEME.muted, 9, Enum.Font.Gotham)
+        makeLabel(frame, hint, UDim2.new(1, -4, 0, 19), UDim2.fromOffset(2, 23), THEME.muted, 10, Enum.Font.Gotham)
     end
 end
 
@@ -1661,7 +1712,7 @@ local function addInfo(parent, text, height)
     }, parent)
     round(box, 9)
     stroke(box, THEME.stroke, 0.45)
-    local label = makeLabel(box, text, UDim2.new(1, -22, 1, -10), UDim2.fromOffset(11, 5), THEME.muted, 10, Enum.Font.Gotham)
+    local label = makeLabel(box, text, UDim2.new(1, -24, 1, -12), UDim2.fromOffset(12, 6), THEME.muted, 11, Enum.Font.Gotham)
     label.TextWrapped = true
     label.TextYAlignment = Enum.TextYAlignment.Center
     return label
@@ -1669,7 +1720,7 @@ end
 
 local function addAction(parent, text, callback, accent)
     local button = create("TextButton", {
-        Size = UDim2.new(1, -4, 0, 38),
+        Size = UDim2.new(1, -4, 0, 44),
         BackgroundColor3 = accent and THEME.accent or THEME.panel3,
         Text = text,
         TextColor3 = accent and THEME.background or THEME.text,
@@ -1687,17 +1738,17 @@ end
 
 local function addToggle(parent, text, initial, callback)
     local row = create("Frame", {
-        Size = UDim2.new(1, -4, 0, 42),
+        Size = UDim2.new(1, -4, 0, 50),
         BackgroundColor3 = THEME.panel2,
         BorderSizePixel = 0,
     }, parent)
     round(row, 9)
     stroke(row, THEME.stroke, 0.55)
-    makeLabel(row, text, UDim2.new(1, -92, 1, 0), UDim2.fromOffset(12, 0), THEME.text, 11, Enum.Font.GothamMedium)
+    makeLabel(row, text, UDim2.new(1, -112, 1, 0), UDim2.fromOffset(14, 0), THEME.text, 12, Enum.Font.GothamMedium)
     local on = initial == true
     local toggle = create("TextButton", {
-        Size = UDim2.fromOffset(58, 25),
-        Position = UDim2.new(1, -70, 0.5, -12),
+        Size = UDim2.fromOffset(66, 28),
+        Position = UDim2.new(1, -80, 0.5, -14),
         BackgroundColor3 = on and THEME.green or THEME.panel3,
         Text = on and "ON" or "OFF",
         TextColor3 = THEME.text,
@@ -1720,65 +1771,141 @@ local function addToggle(parent, text, initial, callback)
     return row
 end
 
-local smartTab = createTab("SMART")
-local farmTab = createTab("FARM")
+local smartTab = createTab("HOME")
+local farmTab = createTab("FARMING")
+local combatTab = createTab("COMBAT")
 local questsTab = createTab("QUESTS")
 local eventsTab = createTab("EVENTS")
 local toysTab = createTab("TOYS")
 local plantersTab = createTab("PLANTERS")
-local statusTab = createTab("STATUS")
+local rbcTab = createTab("RBC")
+local webhookTab = createTab("WEBHOOK")
+local statusTab = createTab("STATS")
+local settingsTab = createTab("CONFIG")
+local debugTab = createTab("DEBUG")
 local infoTab = createTab("INFO")
 
--- SMART / ADAPTIVE CONTROL
-addSection(smartTab, "ADAPTIVE AUTOPILOT", "No manual speed sliders • the controller reacts to live game state")
-addInfo(smartTab, "Adaptive behavior: event and supported quest fields can redirect farming; full pollen triggers a return to the hive; Toys and mature planters use the same one-at-a-time walking lock.", 58)
-addToggle(smartTab, "ENTITY AUTO PILOT  •  enable supported automation", false, function(enabled)
-    State.smartEnabled = enabled
-    State.stopMovement = not enabled
-    local function setControl(label, value)
-        local controller = State.toggleControllers[label]
-        if controller then controller(value, false) end
-    end
-    setControl("AUTO FARM  •  walking route + tokens", enabled)
-    setControl("AUTO CONVERT  •  return to hive near full pouch", enabled)
-    setControl("AUTO QUEST NPCS  •  accept / claim when alert appears", enabled)
-    setControl("AUTO METEOR MONITOR  •  detect active shower", enabled)
-    setControl("AUTO HARVEST  •  mature planters", enabled)
-    for _, toy in ipairs(TOYS) do setControl(toy.name, enabled) end
-    if enabled then
-        refreshFieldSelection()
-        notify("Adaptive Auto Pilot enabled")
-    else
-        State._toyWalking = false
-        notify("Adaptive Auto Pilot paused")
-    end
-end)
-addInfo(smartTab, "Movement remains normal Humanoid walking with pathfinding. Route density changes with field dimensions; the script does not set WalkSpeed, fly, or CFrame-teleport.", 52)
-addInfo(smartTab, "The controller adapts its target, not your character speed: event fields and readable quest-pollen objectives can temporarily override the manual farm field.", 52)
+local AUTO_PILOT_LABEL = "ENTITY AUTO PILOT  •  enable supported automation"
 
-addSection(smartTab, "LOW PC OPTIMIZER", "Lower scan frequency, lighter movement, optional local visual reduction")
-addToggle(smartTab, "LOW PC MODE  •  fewer scans / slower polling", true, function(enabled)
-    State.lowSpecMode = enabled
-    State.cachedNearestToken = nil
-    notify(enabled and "Low PC profile enabled" or "Normal profile enabled")
+local function stopAutoFarm()
+    State.autoFarmRunning = false
+    State.smartEnabled = false
+    State.farmEnabled = false
+    State.autoConvertEnabled = false
+    State.converting = false
+    State.plantersEnabled = false
+    State.questsEnabled = false
+    State.eventsEnabled = false
+    State.meteorField = nil
+    State.priorityMoveOwners = {}
+    State.priorityMoveRequests = 0
+    State._toyWalking = false
+    State.stopMovement = true
+    for _, toy in ipairs(TOYS) do State.toysEnabled[toy.name] = false end
+    local _, humanoid = getCharacter()
+    if humanoid then pcall(function() humanoid:Move(Vector3.zero, false) end) end
+    notify("AUTO FARM stopped — saved goal selections kept")
+end
+
+local function startAutoFarm()
+    if State.autoFarmRunning then return end
+    State.autoFarmRunning = true
+    State.smartEnabled = true
+    State.farmEnabled = true
+    State.stopMovement = false
+    State.autoConvertEnabled = State.goalSelection.autoConvert == true
+    State.questsEnabled = State.goalSelection.quests == true
+    State.eventsEnabled = State.goalSelection.events == true
+    State.plantersEnabled = State.goalSelection.planters == true
+    for _, toy in ipairs(TOYS) do
+        State.toysEnabled[toy.name] = State.goalSelection.toys[toy.name] == true
+    end
+    refreshFieldSelection()
+    farmLoop()
+    if State.questsEnabled then questLoop() end
+    if State.eventsEnabled then meteorLoop() end
+    if State.plantersEnabled then planterLoop() end
+    -- toysLoop is a single lightweight worker started once during initialization.
+    task.defer(function()
+        sendWebhook("AUTO FARM started", "Field: " .. tostring(State.selectedField or "unknown"))
+    end)
+    notify("AUTO FARM running — enabled goals are active")
+end
+
+-- HOME / command center
+addSection(smartTab, "COMMAND CENTER", "Main controller starts the farm and every enabled goal in its own page")
+addInfo(smartTab, "Choose optional goals in FARM, QUESTS, EVENTS, TOYS and PLANTERS. Then use START AUTO FARM here. The selected goals are remembered when you stop the macro.", 58)
+
+-- Hidden compatibility toggle: the visible master buttons below drive the same controller.
+local masterToggle = addToggle(smartTab, AUTO_PILOT_LABEL, false, function(enabled)
+    if enabled then startAutoFarm() else stopAutoFarm() end
 end)
-addToggle(smartTab, "HIDE VISUAL EFFECTS  •  local only", false, function(enabled)
-    enableLowGraphics(enabled)
+masterToggle.Visible = false
+masterToggle.Size = UDim2.new(1, -4, 0, 0)
+
+local masterCard = create("Frame", {
+    Name = "MasterAutoFarmCard",
+    Size = UDim2.new(1, -4, 0, 124),
+    BackgroundColor3 = THEME.panel2,
+    BorderSizePixel = 0,
+}, smartTab)
+round(masterCard, 12)
+stroke(masterCard, THEME.stroke, 0.35, 1)
+local masterButtonWidth = WINDOW_WIDTH < 850 and 164 or 214
+local stopButtonWidth = WINDOW_WIDTH < 850 and 136 or 180
+local masterTextWidth = -(masterButtonWidth + stopButtonWidth + 72)
+makeLabel(masterCard, "AUTO FARM", UDim2.new(1, masterTextWidth, 0, 26), UDim2.fromOffset(18, 16), THEME.text, 18, Enum.Font.GothamBold)
+makeLabel(masterCard, "Master controller  •  field route + selected goals", UDim2.new(1, masterTextWidth, 0, 20), UDim2.fromOffset(19, 44), THEME.muted, 11, Enum.Font.Gotham)
+State.masterStatusLabel = makeLabel(masterCard, "STOPPED", UDim2.new(0.18, 0, 0, 20), UDim2.new(0, 19, 1, -30), THEME.muted, 10, Enum.Font.GothamBold)
+local masterButton = create("TextButton", {
+    Name = "StartAutoFarm",
+    Size = UDim2.fromOffset(masterButtonWidth, 44),
+    Position = UDim2.new(1, -(masterButtonWidth + stopButtonWidth + 30), 0.5, -22),
+    BackgroundColor3 = THEME.accent,
+    Text = "START AUTO FARM",
+    TextColor3 = THEME.background,
+    Font = Enum.Font.GothamBold,
+    TextSize = 13,
+    BorderSizePixel = 0,
+    AutoButtonColor = true,
+}, masterCard)
+round(masterButton, 9)
+State.masterButton = masterButton
+safeConnect(masterButton.MouseButton1Click, function()
+    local controller = State.toggleControllers[AUTO_PILOT_LABEL]
+    if controller then controller(not State.autoFarmRunning, false) end
 end)
-addToggle(smartTab, "HIDE TOKEN VISUALS  •  still collects", false, function(enabled)
-    setTokensHidden(enabled)
+
+local stopButton = create("TextButton", {
+    Name = "StopAutoFarm",
+    Size = UDim2.fromOffset(stopButtonWidth, 44),
+    Position = UDim2.new(1, -(stopButtonWidth + 14), 0.5, -22),
+    BackgroundColor3 = THEME.panel3,
+    Text = "STOP ALL",
+    TextColor3 = THEME.text,
+    Font = Enum.Font.GothamBold,
+    TextSize = 13,
+    BorderSizePixel = 0,
+    AutoButtonColor = true,
+}, masterCard)
+round(stopButton, 9)
+safeConnect(stopButton.MouseButton1Click, function()
+    local controller = State.toggleControllers[AUTO_PILOT_LABEL]
+    if controller then controller(false, false) else stopAutoFarm() end
 end)
-addToggle(smartTab, "PATHFINDING FOR FARM  •  uses more CPU", false, function(enabled)
-    State.farmPathfinding = enabled
-    table.clear(State.routeCache)
-    notify(enabled and "Farm pathfinding enabled" or "Farm uses direct low-load walking")
-end)
+
+addSection(smartTab, "CURRENT SESSION", "Live status from the current client")
+State.homeSessionLabel = addInfo(smartTab, "Selected field: " .. tostring(State.selectedField or "detecting...") .. "\nCurrent task: " .. tostring(State.currentTask), 54)
+addSection(smartTab, "HOW GOALS WORK", "The main button is the only master start/stop control")
+addInfo(smartTab, "The farm route is the core goal. Auto Convert, quest NPCs, Meteor Shower, mature planters and toys are optional goals. Combat and RBC pages are visible but not implemented yet.", 58)
 
 -- QUESTS
 addSection(questsTab, "QUEST AUTOMATION", "Reads supported objectives from the live quest panel and visits NPCs on foot")
-addToggle(questsTab, "AUTO QUEST NPCS  •  accept / claim when alert appears", false, function(enabled)
-    State.questsEnabled = enabled
-    if enabled then State.stopMovement = false questLoop() notify("Quest monitor enabled") else notify("Quest monitor paused") end
+addToggle(questsTab, "IN AUTO FARM  •  accept / claim quest NPCs", false, function(enabled)
+    State.goalSelection.quests = enabled
+    State.questsEnabled = State.autoFarmRunning and enabled
+    if State.questsEnabled then questLoop() end
+    notify(enabled and "Quest NPC goal selected" or "Quest NPC goal removed")
 end)
 addAction(questsTab, "SCAN ACTIVE QUEST OBJECTIVE", function()
     local fieldName, description, reason = readQuestTarget()
@@ -1795,9 +1922,11 @@ addInfo(questsTab, "NPC interaction uses the game's visible ActivateButton conne
 
 -- EVENTS
 addSection(eventsTab, "LIVE EVENTS", "Meteor Shower is time-limited; event markers must be visible to the client")
-addToggle(eventsTab, "AUTO METEOR MONITOR  •  detect active shower", false, function(enabled)
-    State.eventsEnabled = enabled
-    if enabled then meteorLoop() notify("Meteor monitor enabled") else State.meteorField = nil notify("Meteor monitor paused") end
+addToggle(eventsTab, "IN AUTO FARM  •  monitor Meteor Shower", false, function(enabled)
+    State.goalSelection.events = enabled
+    State.eventsEnabled = State.autoFarmRunning and enabled
+    if State.eventsEnabled then meteorLoop() elseif not enabled then State.meteorField = nil end
+    notify(enabled and "Meteor Shower goal selected" or "Meteor Shower goal removed")
 end)
 addAction(eventsTab, "SCAN METEOR FIELDS NOW", function()
     scanMeteorAnnouncement()
@@ -1826,67 +1955,28 @@ addAction(farmTab, "CHANGE FIELD  /  NEXT FIELD", function()
     if index > #names then index = 1 end
     setField(names[index])
 end, false)
-addToggle(farmTab, "AUTO CONVERT  •  return to hive near full pouch", false, function(enabled)
-    State.autoConvertEnabled = enabled
-    if enabled then State.stopMovement = false end
-    notify(enabled and "Adaptive Auto Convert enabled (95% pouch)" or "Auto Convert disabled")
+addToggle(farmTab, "IN AUTO FARM  •  return to hive at 95% pouch", false, function(enabled)
+    State.goalSelection.autoConvert = enabled
+    State.autoConvertEnabled = State.autoFarmRunning and enabled
+    notify(enabled and "Auto Convert goal selected" or "Auto Convert goal removed")
 end)
-addToggle(farmTab, "AUTO FARM  •  walking route + tokens", false, function(enabled)
-    State.farmEnabled = enabled
-    State.stopMovement = not (enabled or State.plantersEnabled or State.questsEnabled or State.autoConvertEnabled)
-    if enabled then
-        refreshFieldSelection()
-        notify("Walking farm enabled")
-        task.defer(function() sendWebhook("Auto Farm started", "Field: " .. tostring(State.selectedField or "unknown")) end)
-        statusDot.BackgroundColor3 = THEME.green
-        farmLoop()
-    else
-        notify("Walking farm stopped")
-        task.defer(function() sendWebhook("Auto Farm stopped", "Automation was stopped from the GUI.") end)
-    end
-end)
-addAction(farmTab, "STOP MOVEMENT", function()
-    for _, label in ipairs({
-        "ENTITY AUTO PILOT  •  enable supported automation",
-        "AUTO FARM  •  walking route + tokens",
-        "AUTO CONVERT  •  return to hive near full pouch",
-        "AUTO QUEST NPCS  •  accept / claim when alert appears",
-        "AUTO METEOR MONITOR  •  detect active shower",
-        "AUTO HARVEST  •  mature planters",
-    }) do
-        local controller = State.toggleControllers[label]
-        if controller then controller(false, true) end
-    end
-    for _, toy in ipairs(TOYS) do
-        State.toysEnabled[toy.name] = false
-        local controller = State.toggleControllers[toy.name]
-        if controller then controller(false, true) end
-    end
-    State.farmEnabled = false
-    State.autoConvertEnabled = false
-    State.converting = false
-    State.plantersEnabled = false
-    State.questsEnabled = false
-    State.eventsEnabled = false
-    State.smartEnabled = false
-    State.priorityMoveOwners = {}
-    State.priorityMoveRequests = 0
-    State._toyWalking = false
-    State.stopMovement = true
-    local _, humanoid = getCharacter()
-    if humanoid then pcall(function() humanoid:Move(Vector3.zero, false) end) end
-    notify("All movement and automation stopped")
+addInfo(farmTab, "The field route is controlled from HOME → AUTO FARM. This page configures the field and optional conversion goal.", 48)
+addAction(farmTab, "STOP MOVEMENT / STOP ALL", function()
+    local controller = State.toggleControllers[AUTO_PILOT_LABEL]
+    if controller then controller(false, false) else stopAutoFarm() end
 end, false)
-addInfo(farmTab, "Movement profile: normal walking with Humanoid:MoveTo and pathfinding. Auto Convert reads the live pollen bar and returns at 95%; no speed slider, flight or CFrame teleport.", 54)
+addInfo(farmTab, "Movement uses normal Humanoid walking. Low PC mode uses a cached route and direct walking by default; optional pathfinding can be enabled in SETTINGS. No speed slider or flight mode is used.", 54)
 
 -- TOYS
 addSection(toysTab, "TOYS & DISPENSERS", "Enable only devices you have unlocked; server cooldowns still apply")
 addInfo(toysTab, "The script checks the toy model and Busy state before requesting use. Retry timers are local safeguards, not a bypass of the game's cooldown.", 48)
 for _, toy in ipairs(TOYS) do
     State.toysEnabled[toy.name] = false
-    addToggle(toysTab, toy.name, false, function(enabled)
-        State.toysEnabled[toy.name] = enabled
-        notify((enabled and "Enabled " or "Disabled ") .. toy.name)
+    State.goalSelection.toys[toy.name] = false
+    addToggle(toysTab, "IN AUTO FARM  •  " .. toy.name, false, function(enabled)
+        State.goalSelection.toys[toy.name] = enabled
+        State.toysEnabled[toy.name] = State.autoFarmRunning and enabled
+        notify((enabled and "Selected " or "Removed ") .. toy.name)
     end)
 end
 addInfo(toysTab, "Gingerbread House collects stored Gingerbread Bears. It does not feed bears to bees or spend them in the Catalog.", 44)
@@ -1894,15 +1984,11 @@ addInfo(toysTab, "Gingerbread House collects stored Gingerbread Bears. It does n
 -- PLANTERS
 addSection(plantersTab, "PLANTER MANAGER", "Checks your own planters and harvests those reported as mature")
 addInfo(plantersTab, "Planter data is read from the local client state. If this state is hidden or changed by an update, the manager will report an error and stop safely.", 52)
-addToggle(plantersTab, "AUTO HARVEST  •  mature planters", false, function(enabled)
-    State.plantersEnabled = enabled
-    State.stopMovement = false
-    if enabled then
-        notify("Planter manager enabled")
-        planterLoop()
-    else
-        notify("Planter manager stopped")
-    end
+addToggle(plantersTab, "IN AUTO FARM  •  harvest mature planters", false, function(enabled)
+    State.goalSelection.planters = enabled
+    State.plantersEnabled = State.autoFarmRunning and enabled
+    if State.plantersEnabled then planterLoop() end
+    notify(enabled and "Planter goal selected" or "Planter goal removed")
 end)
 addAction(plantersTab, "SCAN PLANTERS NOW", function()
     local records, reason = readLocalPlanterRecords()
@@ -1919,10 +2005,7 @@ addSection(statusTab, "LIVE STATUS", "Current state of the automation modules")
 local statusInfo = addInfo(statusTab, "Status: Loaded and waiting for input.", 46)
 State.statusPageLabel = statusInfo
 addInfo(statusTab, "Current task: shown in the footer. Event and quest routing only activates when client-visible objectives or markers can be read. The movement lock serializes competing walks.", 54)
-addAction(statusTab, "RUN GAME DIAGNOSTICS", runDiagnostics, false)
-State.diagnosticLabel = addInfo(statusTab, "Diagnostics have not been run yet.", 116)
-
-addSection(statusTab, "LIVE STATS GRAPH", "Lightweight 10-second samples • pollen percentage")
+addSection(statusTab, "LIVE STATS GRAPH", "Lightweight 5–10 second samples • pollen percentage")
 local graphBox = create("Frame", {
     Size = UDim2.new(1, -4, 0, 112),
     BackgroundColor3 = THEME.panel2,
@@ -1950,7 +2033,7 @@ for index = 1, 30 do
     State.statsBars[index] = bar
 end
 
-addSection(statusTab, "DISCORD WEBHOOK", "Paste a Discord webhook URL; it stays in memory and is not written to disk")
+addSection(webhookTab, "DISCORD WEBHOOK", "Paste a Discord webhook URL; it stays in memory and is not written to disk")
 local webhookBox = create("TextBox", {
     Size = UDim2.new(1, -4, 0, 36),
     BackgroundColor3 = THEME.panel2,
@@ -1962,51 +2045,60 @@ local webhookBox = create("TextBox", {
     TextSize = 10,
     Font = Enum.Font.Gotham,
     BorderSizePixel = 0,
-}, statusTab)
+}, webhookTab)
 round(webhookBox, 8)
 stroke(webhookBox, THEME.stroke, 0.5)
 safeConnect(webhookBox.FocusLost, function()
     State.webhookUrl = tostring(webhookBox.Text or "")
     notify(State.webhookUrl ~= "" and "Webhook URL saved for this session" or "Webhook URL cleared")
 end)
-addAction(statusTab, "SEND WEBHOOK TEST", function()
+addAction(webhookTab, "SEND WEBHOOK TEST", function()
     State.webhookUrl = tostring(webhookBox.Text or "")
     local ok, reason = sendWebhook("ENTITY BSS test", "Webhook connection test from ENTITY BSS.")
     notify(reason)
 end, false)
+addInfo(webhookTab, "Webhook is kept only in the current client session. Do not paste it into public GitHub files or share it in screenshots. Some Executors block HTTP requests; a failed test does not mean the URL is wrong.", 58)
 addInfo(statusTab, "The graph shows sampled pollen percentage. Honey is shown in the label when CoreStats exposes it. Token rate is an estimate based on collectible objects removed from the client, not a server-confirmed pickup count.", 48)
 addAction(statusTab, "STOP ALL MODULES", function()
-    for _, label in ipairs({
-        "ENTITY AUTO PILOT  •  enable supported automation",
-        "AUTO FARM  •  walking route + tokens",
-        "AUTO CONVERT  •  return to hive near full pouch",
-        "AUTO QUEST NPCS  •  accept / claim when alert appears",
-        "AUTO METEOR MONITOR  •  detect active shower",
-        "AUTO HARVEST  •  mature planters",
-    }) do
-        local controller = State.toggleControllers[label]
-        if controller then controller(false, true) end
-    end
-    for _, toy in ipairs(TOYS) do
-        State.toysEnabled[toy.name] = false
-        local controller = State.toggleControllers[toy.name]
-        if controller then controller(false, true) end
-    end
-    State.farmEnabled = false
-    State.autoConvertEnabled = false
-    State.converting = false
-    State.plantersEnabled = false
-    State.questsEnabled = false
-    State.eventsEnabled = false
-    State.smartEnabled = false
-    State.priorityMoveOwners = {}
-    State.priorityMoveRequests = 0
-    State._toyWalking = false
-    State.stopMovement = true
-    local _, humanoid = getCharacter()
-    if humanoid then pcall(function() humanoid:Move(Vector3.zero, false) end) end
-    notify("All modules stopped")
+    local controller = State.toggleControllers[AUTO_PILOT_LABEL]
+    if controller then controller(false, false) else stopAutoFarm() end
 end, false)
+
+-- ATLAS-LIKE MODULE PAGES THAT ARE NOT IMPLEMENTED YET IN THIS BUILD.
+addSection(combatTab, "COMBAT AUTOMATION", "Boss controls will be connected as a separate tested stage")
+addInfo(combatTab, "NOT IMPLEMENTED IN v0.3.4. No boss is attacked from this page yet. Planned targets: Vicious Bee, Mondo Chick, Coconut Crab, Tunnel Bear, King Beetle and Stump Snail.", 72)
+addInfo(combatTab, "The final design will use individual enable switches and cooldown/status cards. This page deliberately has no fake ON switches.", 56)
+
+addSection(rbcTab, "ROBO BEAR CHALLENGE", "Dedicated RBC controller — planned stage")
+addInfo(rbcTab, "NOT IMPLEMENTED IN v0.3.4. Round selection, quest priorities, drive choices and Robo Pass handling are not active yet.", 72)
+addInfo(rbcTab, "RBC will remain separate from normal AUTO FARM so it cannot unexpectedly interrupt a farming session.", 52)
+
+addSection(debugTab, "DIAGNOSTICS", "Read-only checks of client-visible folders and supported game state")
+addAction(debugTab, "RUN GAME DIAGNOSTICS", runDiagnostics, true)
+State.diagnosticLabel = addInfo(debugTab, "Diagnostics have not been run yet.", 142)
+addInfo(debugTab, "Diagnostics can only report what this client exposes. They do not prove that the server accepted an action.", 48)
+
+-- SETTINGS
+addSection(settingsTab, "LOW PC OPTIMIZER", "Conservative defaults for older laptops and integrated graphics")
+addToggle(settingsTab, "LOW PC MODE  •  slower scans / cached tokens", true, function(enabled)
+    State.lowSpecMode = enabled
+    State.cachedNearestToken = nil
+    notify(enabled and "Low PC profile enabled" or "Normal profile enabled")
+end)
+addToggle(settingsTab, "HIDE VISUAL EFFECTS  •  local client only", false, function(enabled)
+    enableLowGraphics(enabled)
+end)
+addToggle(settingsTab, "HIDE TOKEN VISUALS  •  keep collection logic", false, function(enabled)
+    setTokensHidden(enabled)
+end)
+addToggle(settingsTab, "FARM PATHFINDING  •  uses more CPU", false, function(enabled)
+    State.farmPathfinding = enabled
+    table.clear(State.routeCache)
+    notify(enabled and "Farm pathfinding enabled" or "Farm uses direct low-load walking")
+end)
+addInfo(settingsTab, "LOW PC mode reduces the frequency and amount of work done per scan. Hiding effects/tokens changes only local visuals and may not increase FPS in every scene.", 58)
+addSection(settingsTab, "INTERFACE", "Window controls")
+addInfo(settingsTab, "Drag the title bar to move the window. The top-right dash minimizes the interface. Use the red X to unload and restore visuals.", 48)
 
 -- Lightweight telemetry sampler. It reads a few Value objects and redraws only the small graph.
 local function collectStatsSample()
@@ -2033,6 +2125,10 @@ local function collectStatsSample()
     })
     while #State.statsHistory > #State.statsBars do table.remove(State.statsHistory, 1) end
 
+    if State.homeSessionLabel then
+        State.homeSessionLabel.Text = "Selected field: " .. tostring(State.selectedField or "detecting...") .. "\nCurrent task: " .. tostring(State.currentTask)
+    end
+
     if State.statsLabel then
         local current = State.statsHistory[#State.statsHistory]
         local pollenText = current.pollen and tostring(math.floor(current.pollen)) or "—"
@@ -2041,7 +2137,7 @@ local function collectStatsSample()
         State.statsLabel.Text = string.format("Pollen %s / %s  •  Honey %s  •  token events/min %d", pollenText, capacityText, honeyText, current.tokenEventsPerMinute)
     end
 
-    if activeTab == "STATUS" then
+    if activeTab == "STATS" then
         for index, bar in ipairs(State.statsBars) do
             local sample = State.statsHistory[index]
             local value = sample and sample.pollenPercent or nil
@@ -2060,15 +2156,15 @@ task.spawn(function()
 end)
 
 -- INFO
-addSection(infoTab, "ENTITY BSS", "A custom interface inspired by the tabbed layout of BSS macro tools")
-addInfo(infoTab, "Version 0.3.2 • Low PC optimizer, cached token scan, local visual toggles, webhook and stats graph • Adaptive movement lock, smart field choice, Auto Convert, quest UI reader, NPC alert interaction and meteor marker scanner.", 44)
+addSection(infoTab, "ENTITY BSS", "Atlas-inspired sidebar interface for the Low PC build")
+addInfo(infoTab, "Version 0.3.4 Atlas Layout • vertical sidebar • HOME master controller • goal selection by page • LOW PC settings • statistics graph • Discord webhook.", 48)
 addInfo(infoTab, "Supported automation is deliberately guarded. Quests beyond readable field-pollen objectives, unrecognized event markers and unavailable remotes are reported as unsupported rather than being presented as complete.", 64)
 addInfo(infoTab, "GitHub: larsendars-maker / ENTITY-BSS. Upload Main.lua to the repository root, then use the Raw URL shown in Loader.lua.", 48)
 addAction(infoTab, "UNLOAD ENTITY BSS", function()
     if ENV.__ENTITY_BSS_STOP then ENV.__ENTITY_BSS_STOP() end
 end, false)
 
-showTab("SMART")
+showTab("HOME")
 refreshFieldSelection()
 
 -- Refresh the status bar after the interface is built.
@@ -2109,12 +2205,13 @@ safeConnect(hideButton.MouseButton1Click, function()
     nav.Visible = not minimized
     content.Visible = not minimized
     footer.Visible = not minimized
-    main.Size = minimized and UDim2.fromOffset(760, 62) or UDim2.fromOffset(760, 520)
+    main.Size = minimized and UDim2.fromOffset(WINDOW_WIDTH, 68) or UDim2.fromOffset(WINDOW_WIDTH, WINDOW_HEIGHT)
 end)
 
 local function shutdown()
     if not State.alive then return end
     State.alive = false
+    State.autoFarmRunning = false
     State.farmEnabled = false
     State.autoConvertEnabled = false
     State.converting = false

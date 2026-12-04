@@ -1,19 +1,26 @@
-ENTITY BSS v0.3.2 LOW SPEC — STATIC CHECK REPORT
-
-PASS — Main.lua: syntax parser accepted the file.
-PASS — Loader.lua: syntax parser accepted the file.
-PASS — Diagnostics.lua: syntax parser accepted the file.
-PASS — Low PC profile is enabled by default.
-PASS — Token cache updates through ChildAdded/ChildRemoved and guards against stale folder references.
-PASS — Farm route is cached per field.
-PASS — Farm pathfinding can be disabled for lower CPU load.
-PASS — Local token/effect visual settings have restore paths on toggle-off and unload.
-PASS — Webhook URL is not written to disk by this build.
-PASS — Stats history is capped to 30 samples.
-PASS — Stats sampling interval is 10 seconds in Low PC mode.
-PASS — Meteor scan avoids a full Workspace:GetDescendants() scan in the low-load path.
-PASS — ZIP archive integrity and required file set verified.
-
-NOT TESTED — Live Roblox client, current BSS object paths, Executor request API, Discord webhook delivery, movement accuracy, token pickup, server cooldowns.
-
-The preview PNG files are UI mockups. Numbers shown in the graph preview are demo values, not captured game data.
+{
+  "version": "ENTITY BSS v0.3.4 Atlas Layout / Low PC",
+  "checks": {
+    "main_lua_syntax_lua53": "PASS",
+    "loader_lua_syntax_lua53": "PASS",
+    "diagnostics_lua_syntax_lua53": "PASS",
+    "atlas_vertical_sidebar": "PASS",
+    "tabs_match_created_pages": "PASS",
+    "master_dimensions_initialized_before_use": "PASS",
+    "separate_webhook_page": "PASS",
+    "diagnostics_on_debug_page": "PASS",
+    "no_walkspeed_cframe_or_bodyvelocity_modification": "PASS",
+    "combat_rbc_honest_placeholders": "PASS",
+    "main_auto_farm_controller_preserved": "PASS",
+    "low_pc_config_preserved": "PASS",
+    "stats_graph_preserved": "PASS",
+    "webhook_secret_not_persisted": "PASS"
+  },
+  "limitations": [
+    "Static syntax parsing and source checks do not execute Roblox APIs.",
+    "No live Bee Swarm Simulator session was available for end-to-end testing.",
+    "Combat and RBC are visible placeholder pages and are not implemented in this build.",
+    "GUI_LAYOUT_PREVIEW.png is a static design preview, not a screenshot captured from Roblox.",
+    "The Loader URL points to the main branch of larsendars-maker/ENTITY-BSS; this build was not pushed to GitHub."
+  ]
+}

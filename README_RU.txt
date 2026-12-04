@@ -1,40 +1,31 @@
-ENTITY BSS v0.3.2 LOW SPEC
+# ENTITY BSS v0.3.4 — Atlas Layout / Low PC
 
-СОСТАВ
-- Main.lua — основной скрипт.
-- Loader.lua — GitHub-загрузчик для репозитория larsendars-maker/ENTITY-BSS.
-- Diagnostics.lua — отдельная диагностика объектов игры.
-- GUI_PREVIEW.png — статический макет главного окна, не скриншот живой игры.
-- STATS_WEBHOOK_PREVIEW.png — макет графика и вебхука; цифры на картинке демонстрационные.
+## First-stage update
+- Rebuilt navigation as a left sidebar similar to Atlas: Home, Farming, Combat, Quests, Events, Planters, Toys, RBC, Webhook, Stats, Config, Debug and Info.
+- Kept the main AUTO FARM controller separate from goal switches on each page.
+- Kept the prior walking / quest / event / toy / conversion / planter code paths unchanged except for GUI integration.
+- Moved Discord Webhook controls to their own page; Stats focuses on live values and the pollen graph.
+- Added separate Combat and RBC pages that explicitly show **NOT IMPLEMENTED** rather than fake toggles.
+- Moved diagnostics to Debug.
+- Fixed a real initialization-order error in v0.3.3: `masterButtonWidth` and `stopButtonWidth` were read before being assigned.
 
-ЧТО ИЗМЕНИЛОСЬ В 0.3.2
-- Добавлен профиль LOW PC: токены ищутся реже и небольшими порциями, график обновляется раз в 10 секунд, события сканируются реже.
-- Добавлен кэш токенов через ChildAdded/ChildRemoved вместо повторного получения всего списка на каждом поиске.
-- Поиск токена ограничен порциями и использует вращающийся индекс, чтобы не проверять всю коллекцию за каждый проход.
-- Маршрут поля кэшируется и не строится заново на каждом цикле.
-- В LOW PC режиме ферма использует прямую ходьбу Humanoid:MoveTo; Pathfinding для Farm можно включить вручную. Для NPC/игрушек/улья Pathfinding сохранён.
-- Частота вызова ClickEvent при движении снижена.
-- Добавлены переключатели локального скрытия визуальных эффектов и токенов. Скрытие токенов не отключает обработку и не удаляет объекты.
-- Добавлен график заполнения рюкзака, значения Pollen/Honey и приблизительного числа token events за минуту.
-- Добавлен Discord webhook для теста и важных уведомлений. URL остаётся в памяти текущей сессии и не записывается в файл.
-- При выгрузке восстанавливаются локальные визуальные изменения.
-- Сканирование Meteor теперь неглубокое и ограничено вероятными папками событий, чтобы не материализовать весь Workspace на каждом проходе.
+## Files
+- `Main.lua` — full updated script.
+- `Loader.lua` — GitHub Raw loader template; repository URL remains `larsendars-maker/ENTITY-BSS`.
+- `Diagnostics.lua` — separate read-only diagnostics script.
+- `GUI_LAYOUT_PREVIEW.png` — static design preview, not a screenshot captured from Roblox.
+- `TEST_REPORT.txt` — static verification report and limitations.
 
-НАСТРОЙКА СЛАБОГО ПК
-Оставь LOW PC MODE включённым. HIDE VISUAL EFFECTS можно включить для уменьшения нагрузки от локальных эффектов. HIDE TOKEN VISUALS скрывает графику токенов, но сбор по позициям остаётся включён. PATHFINDING FOR FARM лучше оставить выключенным, если персонаж нормально ходит по открытому полю.
+## Verification status
+- Main, Loader and Diagnostics passed syntax parsing with Lua 5.3 (`texlua` loadfile parse).
+- Required GUI sections and all tab/page mappings were statically checked.
+- Master button initialization order was fixed and statically checked.
+- No Humanoid WalkSpeed assignment, CFrame assignment, BodyVelocity or flight control was added.
+- ZIP integrity was checked.
+- Not tested inside a live Roblox/Bee Swarm client. Executor APIs, client hierarchy and server acceptance must still be verified in-game.
 
-WEBHOOK
-Открой вкладку STATUS, вставь Discord webhook URL и нажми SEND WEBHOOK TEST. Ссылка не сохраняется на диск и теряется после перезапуска. Не отправляй webhook URL другим людям.
-
-GITHUB
-Репозиторий: larsendars-maker/ENTITY-BSS, ветка main.
-1. Загрузи Main.lua в корень репозитория и подтверди замену старого Main.lua.
-2. Loader.lua оставь локально в Executor; его Raw URL указывает на Main.lua из репозитория.
-3. Запусти Loader.lua после публикации файла.
-
-ВАЖНО
-- Пакет прошёл только статические проверки исходного кода и целостности архива; запуск в живом Roblox-клиенте не проводился.
-- Имена объектов, RemoteEvent и GUI-пути могут измениться после обновлений Bee Swarm Simulator.
-- Показатель token events/min — приблизительная метрика объектов, удалённых из локальной папки Collectibles, а не подтверждённое сервером число собранных токенов.
-- Скрытие эффектов и токенов действует только локально. Оно не выключает серверную обработку/физику и не гарантирует прирост FPS.
-- Использование сторонних Executor-скриптов может нарушать правила Roblox и привести к санкциям аккаунта. Скрипт не содержит обхода античита или функций сокрытия от защиты.
+## Low PC defaults
+- Low PC mode remains enabled by default.
+- No WalkSpeed changes, flight or CFrame teleport movement are added by this GUI update.
+- Graph updates use the existing throttled telemetry interval.
+- Use only where permitted; third-party Executors can violate Roblox rules and risk account action.
