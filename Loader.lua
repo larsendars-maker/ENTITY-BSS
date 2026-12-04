@@ -1,4 +1,4 @@
--- ENTITY BSS v0.3.1 loader
+-- ENTITY BSS v0.3.2 loader
 -- Upload Main.lua to the root of larsendars-maker/ENTITY-BSS (branch: main).
 local url = "https://raw.githubusercontent.com/larsendars-maker/ENTITY-BSS/main/Main.lua"
 local ok, source = pcall(function() return game:HttpGet(url) end)

@@ -1,0 +1,19 @@
+ENTITY BSS v0.3.2 LOW SPEC — STATIC CHECK REPORT
+
+PASS — Main.lua: syntax parser accepted the file.
+PASS — Loader.lua: syntax parser accepted the file.
+PASS — Diagnostics.lua: syntax parser accepted the file.
+PASS — Low PC profile is enabled by default.
+PASS — Token cache updates through ChildAdded/ChildRemoved and guards against stale folder references.
+PASS — Farm route is cached per field.
+PASS — Farm pathfinding can be disabled for lower CPU load.
+PASS — Local token/effect visual settings have restore paths on toggle-off and unload.
+PASS — Webhook URL is not written to disk by this build.
+PASS — Stats history is capped to 30 samples.
+PASS — Stats sampling interval is 10 seconds in Low PC mode.
+PASS — Meteor scan avoids a full Workspace:GetDescendants() scan in the low-load path.
+PASS — ZIP archive integrity and required file set verified.
+
+NOT TESTED — Live Roblox client, current BSS object paths, Executor request API, Discord webhook delivery, movement accuracy, token pickup, server cooldowns.
+
+The preview PNG files are UI mockups. Numbers shown in the graph preview are demo values, not captured game data.

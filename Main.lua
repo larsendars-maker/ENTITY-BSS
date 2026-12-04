@@ -1,5 +1,5 @@
 --[[
-    ENTITY BSS v0.3.1
+    ENTITY BSS v0.3.2 LOW SPEC
     Standalone client-side helper for Bee Swarm Simulator.
 
     Implemented in this build:
@@ -34,6 +34,8 @@ local UserInputService = game:GetService("UserInputService")
 local RunService = game:GetService("RunService")
 local TweenService = game:GetService("TweenService")
 local CoreGui = game:GetService("CoreGui")
+local Lighting = game:GetService("Lighting")
+local HttpService = game:GetService("HttpService")
 
 local LocalPlayer = Players.LocalPlayer
 local State = {
@@ -73,7 +75,60 @@ local State = {
     currentTask = "Idle",
     diagnosticLabel = nil,
     toggleControllers = {},
+    lowSpecMode = true,
+    farmPathfinding = false,
+    hideEffectsEnabled = false,
+    hideTokensEnabled = false,
+    visualOriginals = {},
+    tokenOriginals = {},
+    visualRootConnections = {},
+    visualHookRoots = {},
+    lightingVisualHookInstalled = false,
+    tokenVisibilityHookFolder = nil,
+    tokenCache = {},
+    tokenCacheReady = false,
+    tokenFolder = nil,
+    tokenCursor = 1,
+    tokenRemovalTimes = {},
+    lastTokenSearch = 0,
+    cachedNearestToken = nil,
+    routeCache = {},
+    webhookUrl = "",
+    lastWebhookAt = 0,
+    statsHistory = {},
+    statsLabel = nil,
+    statsBars = {},
+    statsLastPollen = nil,
+    statsLastHoney = nil,
+    statsLastUpdate = 0,
 }
+
+local PERFORMANCE = {
+    LOW = {
+        tokenSearchInterval = 0.75,
+        tokenChecksPerPass = 180,
+        movementPoll = 0.28,
+        clickInterval = 0.35,
+        meteorInterval = 10,
+        diagnosticsLimit = 1800,
+        statsInterval = 10,
+        visualBatchSize = 160,
+    },
+    NORMAL = {
+        tokenSearchInterval = 0.3,
+        tokenChecksPerPass = 450,
+        movementPoll = 0.16,
+        clickInterval = 0.22,
+        meteorInterval = 5,
+        diagnosticsLimit = 4000,
+        statsInterval = 5,
+        visualBatchSize = 260,
+    },
+}
+
+local function activePerformance()
+    return State.lowSpecMode and PERFORMANCE.LOW or PERFORMANCE.NORMAL
+end
 
 local function notify(text)
     State.status = tostring(text)
@@ -124,6 +179,208 @@ local function safeConnect(signal, callback)
         return connection
     end
     return nil
+end
+
+local EFFECT_CLASSES = {
+    ParticleEmitter = true,
+    Trail = true,
+    Beam = true,
+    Smoke = true,
+    Fire = true,
+    Sparkles = true,
+}
+
+local function saveAndDisableEnabled(object, store)
+    if not object then return end
+    local ok, current = pcall(function() return object.Enabled end)
+    if not ok or type(current) ~= "boolean" then return end
+    if store[object] == nil then store[object] = current end
+    pcall(function() object.Enabled = false end)
+end
+
+local function disableEffectObject(object)
+    if not State.hideEffectsEnabled or not object then return end
+    if EFFECT_CLASSES[object.ClassName] then
+        saveAndDisableEnabled(object, State.visualOriginals)
+    elseif object:IsA("PostEffect") then
+        saveAndDisableEnabled(object, State.visualOriginals)
+    end
+end
+
+local function enableLowGraphics(enabled)
+    State.hideEffectsEnabled = enabled == true
+    if not State.hideEffectsEnabled then
+        for object, wasEnabled in pairs(State.visualOriginals) do
+            if object and object.Parent then pcall(function() object.Enabled = wasEnabled end) end
+        end
+        table.clear(State.visualOriginals)
+        notify("Visual effects restored")
+        return
+    end
+
+    task.spawn(function()
+        local roots = {}
+        for _, name in ipairs({"Particles", "Happenings", "Effects"}) do
+            local root = Workspace:FindFirstChild(name)
+            if root then table.insert(roots, root) end
+        end
+        for _, root in ipairs(roots) do
+            disableEffectObject(root)
+            local descendants = root:GetDescendants()
+            local batch = activePerformance().visualBatchSize
+            for index, object in ipairs(descendants) do
+                if not State.hideEffectsEnabled or not State.alive then break end
+                disableEffectObject(object)
+                if index % batch == 0 then task.wait() end
+            end
+            if not State.visualHookRoots[root] then
+                safeConnect(root.DescendantAdded, disableEffectObject)
+                State.visualHookRoots[root] = true
+            end
+        end
+        for _, object in ipairs(Lighting:GetChildren()) do disableEffectObject(object) end
+        if not State.lightingVisualHookInstalled then
+            safeConnect(Lighting.DescendantAdded, disableEffectObject)
+            State.lightingVisualHookInstalled = true
+        end
+        notify("Low graphics: local effects disabled")
+    end)
+end
+
+local function setTokenVisual(token, hidden)
+    if not token then return end
+    local function process(object)
+        if object:IsA("BasePart") then
+            if State.tokenOriginals[object] == nil then
+                local ok, value = pcall(function() return object.LocalTransparencyModifier end)
+                if ok then State.tokenOriginals[object] = value end
+            end
+            pcall(function() object.LocalTransparencyModifier = hidden and 1 or (State.tokenOriginals[object] or 0) end)
+        elseif object:IsA("BillboardGui") or object:IsA("ParticleEmitter") then
+            saveAndDisableEnabled(object, State.tokenOriginals)
+        end
+    end
+    process(token)
+    for _, object in ipairs(token:GetDescendants()) do process(object) end
+end
+
+local function setTokensHidden(hidden)
+    State.hideTokensEnabled = hidden == true
+    local folder = Workspace:FindFirstChild("Collectibles")
+    if not folder then
+        notify("Collectibles folder not found")
+        return
+    end
+    task.spawn(function()
+        if State.hideTokensEnabled then
+            local children = folder:GetChildren()
+            for index, token in ipairs(children) do
+                if not State.hideTokensEnabled or not State.alive then break end
+                setTokenVisual(token, true)
+                if index % activePerformance().visualBatchSize == 0 then task.wait() end
+            end
+            if State.tokenVisibilityHookFolder ~= folder then
+                safeConnect(folder.ChildAdded, function(token)
+                    if State.tokenVisibilityHookFolder ~= folder then return end
+                    if State.hideTokensEnabled then task.defer(function() setTokenVisual(token, true) end) end
+                end)
+                State.tokenVisibilityHookFolder = folder
+            end
+            notify("Token visuals hidden locally; collection remains enabled")
+        else
+            for object, originalValue in pairs(State.tokenOriginals) do
+                if object and object.Parent then
+                    pcall(function()
+                        if object:IsA("BasePart") then
+                            object.LocalTransparencyModifier = originalValue
+                        else
+                            object.Enabled = originalValue
+                        end
+                    end)
+                end
+            end
+            table.clear(State.tokenOriginals)
+            notify("Token visuals restored")
+        end
+    end)
+end
+
+local function sendWebhook(title, description)
+    local url = tostring(State.webhookUrl or "")
+    if url == "" then return false, "Webhook URL is empty" end
+    if not string.match(url, "^https://discord%.com/api/webhooks/")
+        and not string.match(url, "^https://discordapp%.com/api/webhooks/") then
+        return false, "Only Discord webhook URLs are accepted"
+    end
+    if os.clock() - (State.lastWebhookAt or 0) < 8 then
+        return false, "Webhook rate limited locally"
+    end
+
+    local httpRequest = request or http_request or (syn and syn.request)
+    if type(httpRequest) ~= "function" then
+        return false, "Executor HTTP request function unavailable"
+    end
+
+    local payload = {
+        embeds = {{
+            title = tostring(title or "ENTITY BSS"),
+            description = tostring(description or ""),
+            color = 16044632,
+            footer = { text = "ENTITY BSS • low-load telemetry" },
+        }}
+    }
+    local okEncode, body = pcall(function() return HttpService:JSONEncode(payload) end)
+    if not okEncode then return false, "Could not encode webhook payload" end
+
+    local okRequest, response = pcall(httpRequest, {
+        Url = url,
+        Method = "POST",
+        Headers = { ["Content-Type"] = "application/json" },
+        Body = body,
+    })
+    if not okRequest then return false, tostring(response) end
+    local statusCode = type(response) == "table" and tonumber(response.StatusCode or response.Status) or nil
+    if statusCode and (statusCode < 200 or statusCode >= 300) then
+        return false, "Discord HTTP status " .. tostring(statusCode)
+    end
+    State.lastWebhookAt = os.clock()
+    return true, "Webhook sent"
+end
+
+local function refreshTokenCache(force)
+    local folder = Workspace:FindFirstChild("Collectibles")
+    if not folder then
+        State.tokenCacheReady = false
+        State.tokenFolder = nil
+        table.clear(State.tokenCache)
+        return
+    end
+    local folderChanged = State.tokenFolder ~= folder
+    if State.tokenCacheReady and not folderChanged and not force then return end
+
+    table.clear(State.tokenCache)
+    State.tokenFolder = folder
+    for _, token in ipairs(folder:GetChildren()) do
+        if token:IsA("BasePart") then table.insert(State.tokenCache, token) end
+    end
+    if not State.tokenCacheReady or folderChanged then
+        safeConnect(folder.ChildAdded, function(token)
+            if State.tokenFolder ~= folder then return end
+            if token:IsA("BasePart") then table.insert(State.tokenCache, token) end
+        end)
+        safeConnect(folder.ChildRemoved, function(token)
+            if State.tokenFolder ~= folder then return end
+            for index = #State.tokenCache, 1, -1 do
+                if State.tokenCache[index] == token then
+                    table.remove(State.tokenCache, index)
+                    break
+                end
+            end
+            local now = os.clock()
+            table.insert(State.tokenRemovalTimes, now)
+        end)
+    end
+    State.tokenCacheReady = true
 end
 
 local function getCharacter()
@@ -256,20 +513,23 @@ local function moveToPosition(destination, timeoutSeconds, clickWhileMoving, own
     end
 
     local waypoints = nil
-    local okPath, path = pcall(function()
-        local p = PathfindingService:CreatePath({
-            AgentRadius = 2,
-            AgentHeight = 5,
-            AgentCanJump = true,
-            WaypointSpacing = 5,
-        })
-        p:ComputeAsync(root.Position, destination)
-        return p
-    end)
-
-    if okPath and path and path.Status == Enum.PathStatus.Success then
-        waypoints = path:GetWaypoints()
-    else
+    local usePath = owner ~= "Farm" or State.farmPathfinding or not State.lowSpecMode
+    if usePath then
+        local okPath, path = pcall(function()
+            local p = PathfindingService:CreatePath({
+                AgentRadius = 2,
+                AgentHeight = 5,
+                AgentCanJump = true,
+                WaypointSpacing = 5,
+            })
+            p:ComputeAsync(root.Position, destination)
+            return p
+        end)
+        if okPath and path and path.Status == Enum.PathStatus.Success then
+            waypoints = path:GetWaypoints()
+        end
+    end
+    if not waypoints then
         waypoints = {{Position = destination, Action = Enum.PathWaypointAction.Walk}}
     end
 
@@ -281,6 +541,7 @@ local function moveToPosition(destination, timeoutSeconds, clickWhileMoving, own
         end
         humanoid:MoveTo(waypoint.Position)
         local started = os.clock()
+        local lastClick = 0
         local limit = timeoutSeconds or 7
         while State.alive and not shouldStop() do
             local _, currentHumanoid, currentRoot = getCharacter()
@@ -290,7 +551,8 @@ local function moveToPosition(destination, timeoutSeconds, clickWhileMoving, own
                 reached = false
                 break
             end
-            if clickWhileMoving then
+            if clickWhileMoving and os.clock() - lastClick >= activePerformance().clickInterval then
+                lastClick = os.clock()
                 local character = LocalPlayer.Character
                 local tool = character and character:FindFirstChildOfClass("Tool")
                 local clickEvent = tool and tool:FindFirstChild("ClickEvent", true)
@@ -298,7 +560,7 @@ local function moveToPosition(destination, timeoutSeconds, clickWhileMoving, own
                     pcall(function() clickEvent:FireServer() end)
                 end
             end
-            task.wait(0.18)
+            task.wait(activePerformance().movementPoll)
         end
         if not reached then break end
     end
@@ -326,18 +588,40 @@ local function isTokenInsideField(token, field)
 end
 
 local function findNearestToken(field, fromPosition, maxDistance)
-    local folder = Workspace:FindFirstChild("Collectibles")
-    if not folder then return nil end
-    local nearest, nearestDistance = nil, maxDistance or 28
-    for _, token in ipairs(folder:GetChildren()) do
-        if token:IsA("BasePart") and isTokenInsideField(token, field) then
-            local distance = (token.Position - fromPosition).Magnitude
-            if distance < nearestDistance then
+    refreshTokenCache(false)
+    if not State.tokenCacheReady then return nil end
+
+    local now = os.clock()
+    local scanInterval = activePerformance().tokenSearchInterval
+    local cached = State.cachedNearestToken
+    if now - State.lastTokenSearch < scanInterval and cached and cached.Parent then
+        local distance = (cached.Position - fromPosition).Magnitude
+        if distance <= (maxDistance or 28) and isTokenInsideField(cached, field) then
+            return cached
+        end
+    end
+
+    State.lastTokenSearch = now
+    local nearest, nearestDistanceSquared = nil, (maxDistance or 28) ^ 2
+    local total = #State.tokenCache
+    if total == 0 then State.cachedNearestToken = nil return nil end
+
+    local checks = math.min(total, activePerformance().tokenChecksPerPass)
+    local startIndex = math.clamp(State.tokenCursor or 1, 1, total)
+    for offset = 0, checks - 1 do
+        local index = ((startIndex + offset - 1) % total) + 1
+        local token = State.tokenCache[index]
+        if token and token.Parent and token:IsA("BasePart") and isTokenInsideField(token, field) then
+            local delta = token.Position - fromPosition
+            local distanceSquared = delta.X * delta.X + delta.Y * delta.Y + delta.Z * delta.Z
+            if distanceSquared < nearestDistanceSquared then
                 nearest = token
-                nearestDistance = distance
+                nearestDistanceSquared = distanceSquared
             end
         end
     end
+    State.tokenCursor = ((startIndex + checks - 1) % total) + 1
+    State.cachedNearestToken = nearest
     return nearest
 end
 
@@ -458,6 +742,7 @@ local function autoConvertOnce()
                 notify("Auto Convert timed out; stopped honey making safely")
             else
                 notify("Pollen converted; resuming adaptive farm")
+                task.defer(function() sendWebhook("Pollen converted", "Honey conversion finished; farming can resume.") end)
             end
         else
             notify("Auto Convert: reached an unexpected hive position")
@@ -482,7 +767,7 @@ local function autoConvertLoop()
                     notify("Auto Convert error: " .. tostring(err))
                 end
             end
-            task.wait(1)
+            task.wait(State.lowSpecMode and 1.5 or 1)
         end
     end)
 end
@@ -515,12 +800,16 @@ local function farmLoop()
                     if token then
                         moveToPosition(worldGroundPosition(token.Position), 5, true, "Farm")
                     else
-                        local route = makeFarmRoute(field)
+                        local route = State.routeCache[targetFieldName]
+                        if not route then
+                            route = makeFarmRoute(field)
+                            State.routeCache[targetFieldName] = route
+                        end
                         for _, point in ipairs(route) do
                             if not State.farmEnabled or not State.alive then break end
                             if State._toyWalking then break end
                             moveToPosition(point, 6, true, "Farm")
-                            task.wait(0.12)
+                            task.wait(State.lowSpecMode and 0.2 or 0.08)
                         end
                     end
                 end
@@ -936,6 +1225,7 @@ local function questLoop()
                             if clicked then
                                 State.lastNpcAccept[npc.Name] = os.clock()
                                 notify("Interacted with quest giver: " .. npc.Name)
+                                task.defer(function() sendWebhook("Quest NPC interaction", "Interacted with " .. npc.Name) end)
                                 task.wait(2)
                                 local newTarget, newDescription = readQuestTarget()
                                 if newTarget then
@@ -980,9 +1270,22 @@ local function scanMeteorWorld()
     local distances = {}
     local _, _, root = getCharacter()
     local scanned = 0
-    for _, item in ipairs(Workspace:GetDescendants()) do
-        if scanned > 6000 then break end
+    local roots = {}
+
+    -- Keep event scans shallow on low-end PCs. We inspect only the likely event
+    -- folders and direct Workspace children instead of materializing every
+    -- descendant in the entire world.
+    for _, name in ipairs({"Happenings", "Particles", "Effects"}) do
+        local folder = Workspace:FindFirstChild(name)
+        if folder then table.insert(roots, folder) end
+    end
+    for _, item in ipairs(Workspace:GetChildren()) do
+        if containsText(item.Name, "meteor") then table.insert(roots, item) end
+    end
+
+    local function inspect(item)
         scanned = scanned + 1
+        if scanned > activePerformance().diagnosticsLimit then return end
         if containsText(item.Name, "meteor") then
             local part = item:IsA("BasePart") and item or item:FindFirstChildWhichIsA("BasePart", true)
             if part then
@@ -996,6 +1299,21 @@ local function scanMeteorWorld()
             end
         end
     end
+
+    for _, folder in ipairs(roots) do
+        if folder.Parent == Workspace then inspect(folder) end
+        for _, item in ipairs(folder:GetChildren()) do
+            if scanned > activePerformance().diagnosticsLimit then break end
+            inspect(item)
+            if containsText(item.Name, "meteor") then
+                for _, nested in ipairs(item:GetChildren()) do
+                    if scanned > activePerformance().diagnosticsLimit then break end
+                    inspect(nested)
+                end
+            end
+        end
+    end
+
     local found = {}
     for fieldName in pairs(distances) do table.insert(found, fieldName) end
     table.sort(found, function(a, b) return distances[a] < distances[b] end)
@@ -1012,6 +1330,7 @@ local function scanMeteorAnnouncement()
                 State.lastMeteorText = text
                 State.meteorUntil = os.clock() + 180
                 notify("Meteor Shower detected; scanning active fields")
+                task.defer(function() sendWebhook("Meteor Shower detected", text) end)
             end
         end
     end
@@ -1033,9 +1352,11 @@ local function meteorLoop()
             if State.meteorUntil > os.clock() and not State.meteorField then
                 State.currentTask = "Meteor Shower: field marker not identified"
             end
-            for _ = 1, 3 do
-                if not State.alive or not State.eventsEnabled then break end
-                task.wait(1)
+            local remaining = activePerformance().meteorInterval
+            while remaining > 0 and State.alive and State.eventsEnabled do
+                local slice = math.min(1, remaining)
+                task.wait(slice)
+                remaining = remaining - slice
             end
         end
         State.meteorLoopRunning = false
@@ -1186,7 +1507,7 @@ round(logo, 11)
 makeLabel(logo, "E", UDim2.fromScale(1, 1), UDim2.fromOffset(0, -1), THEME.background, 23, Enum.Font.GothamBlack).TextXAlignment = Enum.TextXAlignment.Center
 
 makeLabel(top, "ENTITY BSS", UDim2.new(0, 230, 0, 25), UDim2.fromOffset(64, 10), THEME.text, 18, Enum.Font.GothamBold)
-makeLabel(top, "ADAPTIVE BEE AUTOMATION  •  v0.3.1", UDim2.new(0, 290, 0, 17), UDim2.fromOffset(65, 34), THEME.muted, 9, Enum.Font.GothamMedium)
+makeLabel(top, "ADAPTIVE BEE AUTOMATION  •  v0.3.2", UDim2.new(0, 290, 0, 17), UDim2.fromOffset(65, 34), THEME.muted, 9, Enum.Font.GothamMedium)
 
 local headerStatus = create("Frame", {
     Size = UDim2.fromOffset(104, 26),
@@ -1435,6 +1756,24 @@ end)
 addInfo(smartTab, "Movement remains normal Humanoid walking with pathfinding. Route density changes with field dimensions; the script does not set WalkSpeed, fly, or CFrame-teleport.", 52)
 addInfo(smartTab, "The controller adapts its target, not your character speed: event fields and readable quest-pollen objectives can temporarily override the manual farm field.", 52)
 
+addSection(smartTab, "LOW PC OPTIMIZER", "Lower scan frequency, lighter movement, optional local visual reduction")
+addToggle(smartTab, "LOW PC MODE  •  fewer scans / slower polling", true, function(enabled)
+    State.lowSpecMode = enabled
+    State.cachedNearestToken = nil
+    notify(enabled and "Low PC profile enabled" or "Normal profile enabled")
+end)
+addToggle(smartTab, "HIDE VISUAL EFFECTS  •  local only", false, function(enabled)
+    enableLowGraphics(enabled)
+end)
+addToggle(smartTab, "HIDE TOKEN VISUALS  •  still collects", false, function(enabled)
+    setTokensHidden(enabled)
+end)
+addToggle(smartTab, "PATHFINDING FOR FARM  •  uses more CPU", false, function(enabled)
+    State.farmPathfinding = enabled
+    table.clear(State.routeCache)
+    notify(enabled and "Farm pathfinding enabled" or "Farm uses direct low-load walking")
+end)
+
 -- QUESTS
 addSection(questsTab, "QUEST AUTOMATION", "Reads supported objectives from the live quest panel and visits NPCs on foot")
 addToggle(questsTab, "AUTO QUEST NPCS  •  accept / claim when alert appears", false, function(enabled)
@@ -1498,10 +1837,12 @@ addToggle(farmTab, "AUTO FARM  •  walking route + tokens", false, function(ena
     if enabled then
         refreshFieldSelection()
         notify("Walking farm enabled")
+        task.defer(function() sendWebhook("Auto Farm started", "Field: " .. tostring(State.selectedField or "unknown")) end)
         statusDot.BackgroundColor3 = THEME.green
         farmLoop()
     else
         notify("Walking farm stopped")
+        task.defer(function() sendWebhook("Auto Farm stopped", "Automation was stopped from the GUI.") end)
     end
 end)
 addAction(farmTab, "STOP MOVEMENT", function()
@@ -1580,6 +1921,60 @@ State.statusPageLabel = statusInfo
 addInfo(statusTab, "Current task: shown in the footer. Event and quest routing only activates when client-visible objectives or markers can be read. The movement lock serializes competing walks.", 54)
 addAction(statusTab, "RUN GAME DIAGNOSTICS", runDiagnostics, false)
 State.diagnosticLabel = addInfo(statusTab, "Diagnostics have not been run yet.", 116)
+
+addSection(statusTab, "LIVE STATS GRAPH", "Lightweight 10-second samples • pollen percentage")
+local graphBox = create("Frame", {
+    Size = UDim2.new(1, -4, 0, 112),
+    BackgroundColor3 = THEME.panel2,
+    BorderSizePixel = 0,
+}, statusTab)
+round(graphBox, 9)
+stroke(graphBox, THEME.stroke, 0.55)
+State.statsLabel = makeLabel(graphBox, "Waiting for stats...", UDim2.new(1, -18, 0, 22), UDim2.fromOffset(9, 3), THEME.muted, 9, Enum.Font.Gotham)
+local chartArea = create("Frame", {
+    BackgroundTransparency = 1,
+    Position = UDim2.fromOffset(9, 28),
+    Size = UDim2.new(1, -18, 1, -36),
+    ClipsDescendants = true,
+}, graphBox)
+for index = 1, 30 do
+    local bar = create("Frame", {
+        Name = "Sample" .. index,
+        AnchorPoint = Vector2.new(0, 1),
+        Position = UDim2.new((index - 1) / 30, 0, 1, 0),
+        Size = UDim2.new(1 / 30 - 0.006, 0, 0, 1),
+        BackgroundColor3 = THEME.accent,
+        BorderSizePixel = 0,
+    }, chartArea)
+    round(bar, 2)
+    State.statsBars[index] = bar
+end
+
+addSection(statusTab, "DISCORD WEBHOOK", "Paste a Discord webhook URL; it stays in memory and is not written to disk")
+local webhookBox = create("TextBox", {
+    Size = UDim2.new(1, -4, 0, 36),
+    BackgroundColor3 = THEME.panel2,
+    TextColor3 = THEME.text,
+    PlaceholderColor3 = THEME.muted,
+    PlaceholderText = "https://discord.com/api/webhooks/...",
+    Text = "",
+    ClearTextOnFocus = false,
+    TextSize = 10,
+    Font = Enum.Font.Gotham,
+    BorderSizePixel = 0,
+}, statusTab)
+round(webhookBox, 8)
+stroke(webhookBox, THEME.stroke, 0.5)
+safeConnect(webhookBox.FocusLost, function()
+    State.webhookUrl = tostring(webhookBox.Text or "")
+    notify(State.webhookUrl ~= "" and "Webhook URL saved for this session" or "Webhook URL cleared")
+end)
+addAction(statusTab, "SEND WEBHOOK TEST", function()
+    State.webhookUrl = tostring(webhookBox.Text or "")
+    local ok, reason = sendWebhook("ENTITY BSS test", "Webhook connection test from ENTITY BSS.")
+    notify(reason)
+end, false)
+addInfo(statusTab, "The graph shows sampled pollen percentage. Honey is shown in the label when CoreStats exposes it. Token rate is an estimate based on collectible objects removed from the client, not a server-confirmed pickup count.", 48)
 addAction(statusTab, "STOP ALL MODULES", function()
     for _, label in ipairs({
         "ENTITY AUTO PILOT  •  enable supported automation",
@@ -1613,9 +2008,60 @@ addAction(statusTab, "STOP ALL MODULES", function()
     notify("All modules stopped")
 end, false)
 
+-- Lightweight telemetry sampler. It reads a few Value objects and redraws only the small graph.
+local function collectStatsSample()
+    local pollen, capacity = readPollenState()
+    local coreStats = LocalPlayer:FindFirstChild("CoreStats")
+    local honey = valueOf(coreStats, "Honey")
+
+    local now = os.clock()
+    for index = #State.tokenRemovalTimes, 1, -1 do
+        if now - State.tokenRemovalTimes[index] > 60 then
+            table.remove(State.tokenRemovalTimes, index)
+        end
+    end
+
+    local percentage = nil
+    if pollen and capacity and capacity > 0 then percentage = math.clamp((pollen / capacity) * 100, 0, 100) end
+    table.insert(State.statsHistory, {
+        time = now,
+        pollenPercent = percentage,
+        pollen = pollen,
+        capacity = capacity,
+        honey = honey,
+        tokenEventsPerMinute = #State.tokenRemovalTimes,
+    })
+    while #State.statsHistory > #State.statsBars do table.remove(State.statsHistory, 1) end
+
+    if State.statsLabel then
+        local current = State.statsHistory[#State.statsHistory]
+        local pollenText = current.pollen and tostring(math.floor(current.pollen)) or "—"
+        local capacityText = current.capacity and tostring(math.floor(current.capacity)) or "—"
+        local honeyText = current.honey and tostring(math.floor(tonumber(current.honey) or 0)) or "—"
+        State.statsLabel.Text = string.format("Pollen %s / %s  •  Honey %s  •  token events/min %d", pollenText, capacityText, honeyText, current.tokenEventsPerMinute)
+    end
+
+    if activeTab == "STATUS" then
+        for index, bar in ipairs(State.statsBars) do
+            local sample = State.statsHistory[index]
+            local value = sample and sample.pollenPercent or nil
+            local height = value and math.max(2, (value / 100) * 68) or 1
+            bar.Size = UDim2.new(1 / 30 - 0.006, 0, 0, height)
+            bar.BackgroundColor3 = value and (value >= 90 and THEME.red or THEME.accent) or THEME.panel3
+        end
+    end
+end
+
+task.spawn(function()
+    while State.alive do
+        pcall(collectStatsSample)
+        task.wait(activePerformance().statsInterval)
+    end
+end)
+
 -- INFO
 addSection(infoTab, "ENTITY BSS", "A custom interface inspired by the tabbed layout of BSS macro tools")
-addInfo(infoTab, "Version 0.3.1 • Adaptive movement lock, smart field choice, Auto Convert, quest UI reader, NPC alert interaction and meteor marker scanner.", 44)
+addInfo(infoTab, "Version 0.3.2 • Low PC optimizer, cached token scan, local visual toggles, webhook and stats graph • Adaptive movement lock, smart field choice, Auto Convert, quest UI reader, NPC alert interaction and meteor marker scanner.", 44)
 addInfo(infoTab, "Supported automation is deliberately guarded. Quests beyond readable field-pollen objectives, unrecognized event markers and unavailable remotes are reported as unsupported rather than being presented as complete.", 64)
 addInfo(infoTab, "GitHub: larsendars-maker / ENTITY-BSS. Upload Main.lua to the repository root, then use the Raw URL shown in Loader.lua.", 48)
 addAction(infoTab, "UNLOAD ENTITY BSS", function()
@@ -1683,6 +2129,17 @@ local function shutdown()
     for _, toy in ipairs(TOYS) do State.toysEnabled[toy.name] = false end
     for _, connection in ipairs(State.connections) do
         pcall(function() connection:Disconnect() end)
+    end
+    for object, wasEnabled in pairs(State.visualOriginals) do
+        if object and object.Parent then pcall(function() object.Enabled = wasEnabled end) end
+    end
+    for object, originalValue in pairs(State.tokenOriginals) do
+        if object and object.Parent then
+            pcall(function()
+                if object:IsA("BasePart") then object.LocalTransparencyModifier = originalValue
+                else object.Enabled = originalValue end
+            end)
+        end
     end
     local _, humanoid = getCharacter()
     if humanoid then pcall(function() humanoid:Move(Vector3.zero, false) end) end

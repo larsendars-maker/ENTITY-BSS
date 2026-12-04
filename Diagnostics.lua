@@ -1,4 +1,4 @@
--- ENTITY BSS v0.3.1 standalone diagnostics
+-- ENTITY BSS v0.3.2 standalone diagnostics
 -- Run this in the same Executor session, then share the console output or ENTITY_BSS_Diagnostics.txt.
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -62,7 +62,7 @@ local meteor = {}
 local scanned = 0
 for _, obj in ipairs(Workspace:GetDescendants()) do
     scanned = scanned + 1
-    if scanned > 6000 then break end
+    if scanned > 1800 then break end
     if string.find(string.lower(obj.Name), "meteor", 1, true) then
         table.insert(meteor, obj:GetFullName() .. " [" .. obj.ClassName .. "]")
         if #meteor >= 20 then break end
